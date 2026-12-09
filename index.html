@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光电论文雷达</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080e19;color:#e9f1ff;font:16px/1.65 system-ui,sans-serif}header{background:#10264a;color:#fff;padding:clamp(30px,7vw,78px) 20px 42px}main,.wrap{max-width:1000px;margin:auto}main{padding:24px 20px 60px}header p{margin:8px 0 0;color:#b8d0f3}h1{font-size:clamp(32px,7vw,62px);line-height:1.1;margin:0;letter-spacing:-.04em}.controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap}label{display:grid;gap:4px;font-size:14px}input,select,button{font:inherit;border:1px solid #46628d;border-radius:8px;padding:8px 10px;background:#111e32;color:inherit}button{background:#75b7ff;color:#081521;cursor:pointer}button:disabled{opacity:.55}article{background:#111e32;border:1px solid #263b5a;border-radius:12px;margin:12px 0;padding:18px 22px}.meta,footer,#status{color:#a8bbd7;font-size:14px}.tag{color:#8ac5ff;font-weight:700}h2{font-size:20px;line-height:1.4;margin:5px 0}a{color:#75b7ff}h2 a{color:inherit;text-decoration:none}h2 a:hover{text-decoration:underline}footer{margin-top:24px}
+:root{color-scheme:dark}header{background:linear-gradient(115deg,#101b30,#13376a);border-bottom:1px solid #304e77}input::placeholder{color:#96abc9}button:hover:not(:disabled){background:#a3cfff}h2 a:hover{color:#9acbff}:focus-visible{outline:2px solid #9acbff;outline-offset:3px}</style>
+<header><div class="wrap"><h1>光电论文雷达</h1><p>半导体光电器件 · 重点期刊新发表论文</p></div></header>
+<main>
+<div class="controls">
+<label>发表窗口<select id="days"><option>7</option><option selected>30</option><option>90</option></select></label>
+<label>研究主题<select id="topic"><option value="">全部主题</option></select></label>
+<label>结果内搜索<input type="search" id="keyword" placeholder="英文标题、作者或 DOI"></label>
+<label>排序<select id="sort"><option value="recent">最新发表</option><option value="priority">综合旗舰优先</option></select></label>
+<button id="refresh">立即刷新</button>
+</div>
+<p id="status" role="status"></p>
+<section id="results" aria-label="论文列表"></section>
+<footer>按期刊和标题关键词筛选。优先采用在线发表日期。收录时间取决于出版商提交元数据的进度。 <a href="https://www.crossref.org/documentation/retrieve-metadata/rest-api/">数据源 Crossref</a> · <a href="https://europepmc.org/">备用 Europe PMC</a> · <a href="https://www.nature.com/nphoton/articles">浏览 Nature Photonics 新文章</a></footer>
+</main>
+<script>
+const journals = [
+  ['Nature','1476-4687',true], ['Science','1095-9203',true],
+  ['Nature Photonics','1749-4893',true], ['Nature Electronics','2520-1131',true],
+  ['Nature Nanotechnology','1748-3395',true], ['Nature Materials','1476-4660',true],
+  ['Nature Communications','2041-1723'], ['Science Advances','2375-2548'],
+  ['Light: Science & Applications','2047-7538'], ['Optica','2334-2536'],
+  ['Advanced Materials','1521-4095'], ['ACS Photonics','2330-4022'],
+  ['Nano Letters','1530-6992'], ['ACS Nano','1936-086X']
+];
+const topics = {
+  '光电探测与成像': /photodetect|photodiode|phototransistor|photoreceiv|image sensor|infrared detect|bolometer|photomultipli/,
+  '二维半导体与范德华器件': /van der waals|transition metal dichalcogenide|\btmdc|(?:2d|two.dimensi)\w* semiconductor|\bwsse\b|\bmos2\b|\bwse2\b/,
+  '偏振与手性光电': /photogalvanic|\bcpge\b|polarimetr|circularly polariz|circular dichroism|chiral.{0,25}(?:photo|opto|light)|polarization.sensitive/,
+  '集成光子与调制': /silicon photonic|photonic integrat|electro.optic|optical modulat|integrated photonic|photonic chip|optical interconnect/,
+  '发光与半导体激光': /light.emitting|\bmicro.led|semiconductor laser|laser diode|quantum cascade laser|electroluminescen|perovskite laser/,
+  '光伏与光电转换': /photovoltaic|solar cell|photoelectric|photoelectronic|optoelectronic|photocurrent/
+};
+const byId = id => document.getElementById(id);
+const days = byId('days'), topic = byId('topic'), keyword = byId('keyword');
+const sort = byId('sort'), refresh = byId('refresh'), status = byId('status');
+const results = byId('results');
+const cacheKey = 'opto-paper-radar-v1';
+let papers = [], note = '';
+function readCache() {
+  try { return JSON.parse(localStorage.getItem(cacheKey)) || {}; }
+  catch { return {}; }
+}
+for (const name of Object.keys(topics)) topic.add(new Option(name, name));
+
+function element(tag, content, className) {
+  const node = document.createElement(tag);
+  node.textContent = content;
+  if (className) node.className = className;
+  return node;
+}
+function render() {
+  const query = keyword.value.trim().toLowerCase();
+  const visible = papers.filter(paper =>
+    (!topic.value || paper.topics.includes(topic.value)) &&
+    [paper.title, paper.authors, paper.doi].join(' ').toLowerCase().includes(query)
+  ).sort((a, b) =>
+    (sort.value === 'priority' ? Number(b.priority) - Number(a.priority) : 0) ||
+    b.date.localeCompare(a.date) || a.title.localeCompare(b.title)
+  );
+  status.textContent = note + ' · 显示 ' + visible.length + ' 篇';
+  results.replaceChildren();
+  for (const paper of visible) {
+    const card = element('article', '');
+    const heading = element('h2', '');
+    const link = element('a', paper.title);
+    link.href = 'https://doi.org/' + paper.doi.split('/').map(encodeURIComponent).join('/');
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    heading.append(link);
+    card.append(
+      element('div', paper.journal + ' · ' + paper.date + (paper.source ? ' · ' + paper.source : ''), 'meta'),
+      heading,
+      element('div', paper.authors, 'meta'),
+      element('div', paper.topics.join(' · '), 'tag')
+    );
+    results.append(card);
+  }
+}
+function localDate(date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map(value => String(value).padStart(2, '0')).join('-');
+}
+function normalize(item, journal, priority) {
+  const title = (item.title?.[0] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const doi = item.DOI?.toLowerCase();
+  const dateParts = (item['published-online'] || item.issued || item.published)?.['date-parts']?.[0];
+  const matched = Object.keys(topics).filter(name => topics[name].test(title.toLowerCase()));
+  if (!matched.length || !doi || !dateParts?.length || /^(?:correction|erratum|retraction|editorial|publisher correction|author correction)\b/i.test(title)) return null;
+  const date = dateParts.map(value => String(value).padStart(2, '0')).join('-');
+  const authors = (item.author || []).slice(0, 3)
+    .map(author => [author.given, author.family || author.name].filter(Boolean).join(' ')).join(', ');
+  return {doi, title, date, authors: authors + ((item.author?.length || 0) > 3 ? ' 等' : ''),
+    topics: matched, journal, priority: Boolean(priority)};
+}
+async function fetchJournal([journal, issn, priority], from, today) {
+  const found = [];
+  let cursor = '*';
+  const rows = 200;
+  for (let page = 0; page < 5; page++) {
+    const query = new URLSearchParams({
+      filter: 'type:journal-article,from-pub-date:' + from + ',until-pub-date:' + today,
+      select: 'DOI,title,author,published-online,issued,published',
+      sort: 'published', order: 'desc', rows: String(rows), cursor
+    });
+    const url = 'https://api.crossref.org/journals/' + issn + '/works?' + query;
+    const response = await fetch(url, {signal: AbortSignal.timeout(16000)});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const {message} = await response.json();
+    for (const item of message.items) {
+      const paper = normalize(item, journal, priority);
+      if (paper && paper.date <= today && paper.date >= from) found.push(paper);
+    }
+    if (message.items.length < rows) return {found, limited: false};
+    cursor = message['next-cursor'];
+    if (!cursor) return {found, limited: false};
+  }
+  return {found, limited: true};
+}
+async function fetchBackup([journal, issn, priority], from, today) {
+  const query = new URLSearchParams({
+    query: 'ISSN:' + issn + ' AND SRC:MED AND FIRST_PDATE:[' + from + ' TO ' + today + '] sort_date:y',
+    format: 'json', resultType: 'core', pageSize: '250'
+  });
+  const response = await fetch('https://www.ebi.ac.uk/europepmc/webservices/rest/search?' + query,
+    {signal: AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const data = await response.json();
+  const found = data.resultList.result.flatMap(item => {
+    const date = item.firstPublicationDate;
+    if (!date || date < from || date > today) return [];
+    const paper = normalize({
+      title: [item.title], DOI: item.doi,
+      issued: {'date-parts': [date.split('-').map(Number)]}
+    }, journal, priority);
+    return paper ? [{...paper, authors: item.authorString || '', source: 'Europe PMC'}] : [];
+  });
+  return {found, limited: data.hitCount > 250};
+}
+
+async function load() {
+  refresh.disabled = days.disabled = true;
+  const now = new Date(), start = new Date(now);
+  start.setDate(now.getDate() - Number(days.value) + 1);
+  const from = localDate(start), today = localDate(now);
+  const cache = readCache();
+  let done = 0;
+  const failed = [], limited = [], backup = [];
+  function show() {
+    papers = [...new Map(journals.flatMap(([, issn]) =>
+      (cache[issn]?.papers || [])
+        .filter(paper => paper.date >= from && paper.date <= today)
+        .map(paper => [paper.doi, paper])
+    )).values()];
+    render();
+  }
+  try {
+    note = '正在刷新，先显示已有结果';
+    show();
+    for (let offset = 0; offset < journals.length; offset += 3) {
+      await Promise.all(journals.slice(offset, offset + 3).map(async journal => {
+        const [name, issn] = journal;
+        try {
+          const {found, limited: truncated} = await fetchJournal(journal, from, today);
+          const older = (cache[issn]?.papers || []).filter(paper => paper.date < from);
+          cache[issn] = {papers: [...found, ...older]};
+          if (truncated) limited.push(name);
+        } catch {
+          try {
+            const {found, limited: truncated} = await fetchBackup(journal, from, today);
+            const merged = new Map((cache[issn]?.papers || []).map(paper => [paper.doi, paper]));
+            for (const paper of found) if (!merged.has(paper.doi)) merged.set(paper.doi, paper);
+            cache[issn] = {papers: [...merged.values()]};
+            backup.push(name);
+            if (truncated) limited.push(name);
+          } catch {
+            failed.push(name);
+          }
+        }
+        done++;
+      }));
+      note = '正在刷新 ' + done + '/' + journals.length + ' 本期刊';
+      show();
+    }
+    const updated = journals.length - failed.length - backup.length;
+    note = updated ? '本次更新 ' + updated + '/' + journals.length + ' 本期刊 · ' +
+      new Date().toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'}) : (backup.length ? 'Crossref 无法连接' : '两个数据源均无法连接');
+    if (backup.length) note += ' · Europe PMC 补查 ' + backup.length + ' 本期刊（仅 MED 收录）';
+    if (failed.length) note += ' · 未更新（有缓存时沿用） ' + failed.join('、');
+    if (limited.length) note += ' · 已达到抓取上限，可缩短发表窗口 ' + limited.join('、');
+    try { localStorage.setItem(cacheKey, JSON.stringify(cache)); } catch {}
+    show();
+  } finally {
+    refresh.disabled = days.disabled = false;
+  }
+}
+refresh.addEventListener('click', load);
+days.addEventListener('change', load);
+topic.addEventListener('change', render);
+sort.addEventListener('change', render);
+keyword.addEventListener('input', render);
+load();
+</script>
+</html>
+
