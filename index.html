@@ -29,13 +29,14 @@ const journals = [
   ['Advanced Materials','1521-4095'], ['ACS Photonics','2330-4022'],
   ['Nano Letters','1530-6992'], ['ACS Nano','1936-086X']
 ];
+const excludedTitle = /\bsolar[\s-]+cells?\b/i;
 const topics = {
   '光电探测与成像': /photodetect|photodiode|phototransistor|photoreceiv|image sensor|infrared detect|bolometer|photomultipli/,
   '二维半导体与范德华器件': /van der waals|transition metal dichalcogenide|\btmdc|(?:2d|two.dimensi)\w* semiconductor|\bwsse\b|\bmos2\b|\bwse2\b/,
   '偏振与手性光电': /photogalvanic|\bcpge\b|polarimetr|circularly polariz|circular dichroism|chiral.{0,25}(?:photo|opto|light)|polarization.sensitive/,
   '集成光子与调制': /silicon photonic|photonic integrat|electro.optic|optical modulat|integrated photonic|photonic chip|optical interconnect/,
   '发光与半导体激光': /light.emitting|\bmicro.led|semiconductor laser|laser diode|quantum cascade laser|electroluminescen|perovskite laser/,
-  '光伏与光电转换': /photovoltaic|solar cell|photoelectric|photoelectronic|optoelectronic|photocurrent/
+  '光伏与光电转换': /photovoltaic|photoelectric|photoelectronic|optoelectronic|photocurrent/
 };
 const byId = id => document.getElementById(id);
 const days = byId('days'), topic = byId('topic'), keyword = byId('keyword');
@@ -58,7 +59,7 @@ function element(tag, content, className) {
 function render() {
   const query = keyword.value.trim().toLowerCase();
   const visible = papers.filter(paper =>
-    (!topic.value || paper.topics.includes(topic.value)) &&
+    !excludedTitle.test(paper.title) && (!topic.value || paper.topics.includes(topic.value)) &&
     [paper.title, paper.authors, paper.doi].join(' ').toLowerCase().includes(query)
   ).sort((a, b) =>
     (sort.value === 'priority' ? Number(b.priority) - Number(a.priority) : 0) ||
@@ -92,7 +93,7 @@ function normalize(item, journal, priority) {
   const doi = item.DOI?.toLowerCase();
   const dateParts = (item['published-online'] || item.issued || item.published)?.['date-parts']?.[0];
   const matched = Object.keys(topics).filter(name => topics[name].test(title.toLowerCase()));
-  if (!matched.length || !doi || !dateParts?.length || /^(?:correction|erratum|retraction|editorial|publisher correction|author correction)\b/i.test(title)) return null;
+  if (excludedTitle.test(title) || !matched.length || !doi || !dateParts?.length || /^(?:correction|erratum|retraction|editorial|publisher correction|author correction)\b/i.test(title)) return null;
   const date = dateParts.map(value => String(value).padStart(2, '0')).join('-');
   const authors = (item.author || []).slice(0, 3)
     .map(author => [author.given, author.family || author.name].filter(Boolean).join(' ')).join(', ');
